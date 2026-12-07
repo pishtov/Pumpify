@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Animated, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
+import { LinearGradient } from 'expo-linear-gradient';
 import * as Sharing from 'expo-sharing';
 import Reanimated, {
   Easing,
   useAnimatedStyle,
   useSharedValue,
+  withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import { scheduleOnUI } from 'react-native-worklets';
 import {
   getAllSessionExercises,
   getProfile,
@@ -178,186 +179,156 @@ function BodyPartLegend() {
   );
 }
 
-// How far the active tab (and the indicator behind it) floats up.
-const NAV_LIFT = 4;
+// Floating nav bar geometry. The bar hovers NAV_BAR_BOTTOM above the screen
+// edge; the scroll content reserves NAV_CLEARANCE so nothing hides under it.
+const NAV_BAR_HEIGHT = 64;
+const NAV_BAR_PADDING = 6;
+const NAV_BAR_BOTTOM = 24;
+const NAV_CLEARANCE = NAV_BAR_BOTTOM + NAV_BAR_HEIGHT + 24;
 
-// The indicator travels between tabs over one 0 → 1 progress value. Position
-// and width follow the eased progress, and the squeeze follows sin(π·progress):
-// zero at takeoff, strongest mid-flight, exactly zero on arrival — so it only
-// squishes while moving and lands with no bounce.
-const INDICATOR_TRAVEL = { duration: 180, easing: Easing.inOut(Easing.cubic) };
-const SQUEEZE_Y = 0.4; // squashes to 60% height at the peak
-const SQUEEZE_X = 0.18; // and stretches 18% wider, so it reads as squished, not shrunk
+// The indicator pill moves each edge on its own spring. The edge facing the
+// destination is stiffer, so it leads, and the far edge catches up: the pill
+// stretches toward the new tab and settles back into shape. Both are springs
+// from the current value, so a tap mid-flight redirects smoothly.
+const EDGE_LEAD = { stiffness: 420, damping: 34, mass: 1 };
+const EDGE_TRAIL = { stiffness: 190, damping: 24, mass: 1 };
+const INDICATOR_FADE = { duration: 180, easing: Easing.out(Easing.quad) };
 
-// One shared glowing pill behind the tabs, instead of a background per tab —
-// so switching tabs moves the same box rather than fading one out and
-// another in. tabLayouts are each tab's frame within the nav bar.
-function NavIndicator({ activeTab, tabLayouts }) {
-  const fromX = useSharedValue(0);
-  const toX = useSharedValue(0);
-  const fromWidth = useSharedValue(0);
-  const toWidth = useSharedValue(0);
-  const progress = useSharedValue(1);
-  const y = useSharedValue(0);
-  const height = useSharedValue(0);
-  const placedTabRef = useRef(null);
+// The icon lifts and the label rises in under it as a tab turns active.
+const TAB_CONTENT = { duration: 240, easing: Easing.out(Easing.cubic) };
+const ICON_LIFT = 7;
+const PRESS_RELEASE = { stiffness: 420, damping: 16, mass: 1 };
+
+// One shared pill behind the tabs, so switching moves the same shape instead
+// of fading one background out and another in. activeIndex is -1 when no
+// tab is active (Profile is open from the header): the pill fades out, and
+// fades back in on whichever tab is picked next.
+function NavIndicator({ activeIndex, tabWidth }) {
+  const left = useSharedValue(0);
+  const right = useSharedValue(0);
+  const visible = useSharedValue(0);
+  const placedIndexRef = useRef(null);
+  const hiddenRef = useRef(true);
 
   useEffect(() => {
-    const layout = tabLayouts[activeTab];
+    if (!tabWidth) return;
 
-    // No bottom tab is active (e.g. Profile is open from the header) — stay
-    // put on the last tab; it flies from there when a tab is picked again.
-    if (!layout) return;
-
-    y.value = layout.y;
-    height.value = layout.height;
-
-    // First placement: snap into place, nothing to fly from.
-    if (placedTabRef.current == null) {
-      placedTabRef.current = activeTab;
-      progress.value = 1;
-      fromX.value = layout.x;
-      toX.value = layout.x;
-      fromWidth.value = layout.width;
-      toWidth.value = layout.width;
+    if (activeIndex < 0) {
+      hiddenRef.current = true;
+      visible.value = withTiming(0, INDICATOR_FADE);
       return;
     }
 
-    // Same tab re-measured — this happens right after every switch, because
-    // the active label turns bold and the tab gets wider. Only nudge the
-    // destination; snapping here would cut the flight short on its first frame.
-    if (placedTabRef.current === activeTab) {
-      toX.value = layout.x;
-      toWidth.value = layout.width;
+    const targetLeft = activeIndex * tabWidth;
+    const targetRight = targetLeft + tabWidth;
+
+    // Nothing to fly from (first render, or returning from Profile): appear
+    // in place.
+    if (hiddenRef.current) {
+      hiddenRef.current = false;
+      placedIndexRef.current = activeIndex;
+      left.value = targetLeft;
+      right.value = targetRight;
+      visible.value = withTiming(1, INDICATOR_FADE);
       return;
     }
 
-    placedTabRef.current = activeTab;
-    // Runs on the UI thread so it can read exactly where the box is right now
-    // — if a previous flight is interrupted, the new one starts from there.
-    scheduleOnUI(
-      (targetX, targetWidth) => {
-        'worklet';
-        const t = progress.value;
-        fromX.value = fromX.value + (toX.value - fromX.value) * t;
-        fromWidth.value = fromWidth.value + (toWidth.value - fromWidth.value) * t;
-        toX.value = targetX;
-        toWidth.value = targetWidth;
-        progress.value = 0;
-        progress.value = withTiming(1, INDICATOR_TRAVEL);
-      },
-      layout.x,
-      layout.width
-    );
-  }, [activeTab, tabLayouts]);
+    const movingRight = activeIndex > placedIndexRef.current;
+    placedIndexRef.current = activeIndex;
+    left.value = withSpring(targetLeft, movingRight ? EDGE_TRAIL : EDGE_LEAD);
+    right.value = withSpring(targetRight, movingRight ? EDGE_LEAD : EDGE_TRAIL);
+  }, [activeIndex, tabWidth]);
 
-  const animatedStyle = useAnimatedStyle(() => {
-    const t = progress.value;
-    const squeeze = Math.sin(Math.PI * t);
-    return {
-      width: fromWidth.value + (toWidth.value - fromWidth.value) * t,
-      height: height.value,
-      transform: [
-        { translateX: fromX.value + (toX.value - fromX.value) * t },
-        { translateY: y.value - NAV_LIFT },
-        { scaleX: 1 + SQUEEZE_X * squeeze },
-        { scaleY: 1 - SQUEEZE_Y * squeeze },
-      ],
-    };
-  });
+  const animatedStyle = useAnimatedStyle(() => ({
+    width: Math.max(0, right.value - left.value),
+    opacity: visible.value,
+    transform: [{ translateX: left.value }, { scale: 0.85 + 0.15 * visible.value }],
+  }));
 
   return <Reanimated.View pointerEvents="none" style={[styles.navIndicator, animatedStyle]} />;
 }
 
 function BottomNav({ activeTab, onSelect }) {
-  const [tabLayouts, setTabLayouts] = useState({});
-
-  const handleTabLayout = useCallback((label, layout) => {
-    setTabLayouts((prev) => {
-      const existing = prev[label];
-      if (
-        existing &&
-        existing.x === layout.x &&
-        existing.y === layout.y &&
-        existing.width === layout.width &&
-        existing.height === layout.height
-      ) {
-        return prev;
-      }
-      return { ...prev, [label]: layout };
-    });
-  }, []);
+  const [rowWidth, setRowWidth] = useState(0);
+  const activeIndex = TABS.findIndex((tab) => tab.label === activeTab);
 
   return (
-    <View style={styles.bottomNav}>
-      <NavIndicator activeTab={activeTab} tabLayouts={tabLayouts} />
-      {TABS.map((tab) => (
-        <NavTabButton
-          isActive={activeTab === tab.label}
-          key={tab.label}
-          onLayout={handleTabLayout}
-          onPress={() => onSelect(tab.label)}
-          tab={tab}
-        />
-      ))}
+    <View pointerEvents="box-none" style={styles.bottomNavWrap}>
+      <View style={styles.bottomNav}>
+        <View
+          onLayout={(event) => setRowWidth(event.nativeEvent.layout.width)}
+          style={styles.bottomNavRow}
+        >
+          <NavIndicator activeIndex={activeIndex} tabWidth={rowWidth / TABS.length} />
+          {TABS.map((tab) => (
+            <NavTabButton
+              isActive={activeTab === tab.label}
+              key={tab.label}
+              onPress={() => onSelect(tab.label)}
+              tab={tab}
+            />
+          ))}
+        </View>
+      </View>
     </View>
   );
 }
 
-function NavTabButton({ tab, isActive, onLayout, onPress }) {
-  const scale = useRef(new Animated.Value(1)).current;
-  const liftY = useRef(new Animated.Value(isActive ? -NAV_LIFT : 0)).current;
+function NavTabButton({ tab, isActive, onPress }) {
+  const active = useSharedValue(isActive ? 1 : 0);
+  const pressed = useSharedValue(0);
 
   useEffect(() => {
-    Animated.spring(liftY, {
-      toValue: isActive ? -NAV_LIFT : 0,
-      friction: 7,
-      tension: 120,
-      useNativeDriver: true,
-    }).start();
+    active.value = withTiming(isActive ? 1 : 0, TAB_CONTENT);
   }, [isActive]);
 
-  function handlePress() {
-    Animated.sequence([
-      Animated.timing(scale, {
-        toValue: 0.85,
-        duration: 10,
-        useNativeDriver: true,
-      }),
-      Animated.spring(scale, {
-        toValue: 1,
-        friction: 20,
-        tension: 200,
-        useNativeDriver: true,
-      }),
-    ]).start();
-    onPress();
-  }
+  const contentStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: 1 - 0.12 * pressed.value }],
+  }));
+  const iconStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: -ICON_LIFT * active.value }],
+  }));
+  const iconOnStyle = useAnimatedStyle(() => ({ opacity: active.value }));
+  const iconOffStyle = useAnimatedStyle(() => ({ opacity: 0.7 * (1 - active.value) }));
+  const labelStyle = useAnimatedStyle(() => ({
+    opacity: active.value,
+    transform: [
+      { translateY: 8 * (1 - active.value) },
+      { scale: 0.8 + 0.2 * active.value },
+    ],
+  }));
 
   return (
     <Pressable
       accessibilityLabel={tab.label}
       accessibilityRole="tab"
       accessibilityState={{ selected: isActive }}
-      hitSlop={6}
-      onLayout={(event) => onLayout(tab.label, event.nativeEvent.layout)}
-      onPress={handlePress}
+      onPress={onPress}
+      onPressIn={() => {
+        pressed.value = withTiming(1, { duration: 90 });
+      }}
+      onPressOut={() => {
+        pressed.value = withSpring(0, PRESS_RELEASE);
+      }}
+      style={styles.navTab}
     >
-      <Animated.View
-        style={[
-          styles.navItem,
-          { transform: [{ scale }, { translateY: liftY }] },
-        ]}
-      >
-        <Image
-          fadeDuration={0}
-          source={isActive ? tab.iconOn : tab.iconOff}
-          style={styles.navIcon}
-        />
-        <Text style={[styles.navLabel, isActive && styles.navLabelActive]}>
+      <Reanimated.View style={[styles.navTabContent, contentStyle]}>
+        <Reanimated.View style={[styles.navIconWrap, iconStyle]}>
+          <Reanimated.Image
+            fadeDuration={0}
+            source={tab.iconOff}
+            style={[styles.navIcon, iconOffStyle]}
+          />
+          <Reanimated.Image
+            fadeDuration={0}
+            source={tab.iconOn}
+            style={[styles.navIcon, iconOnStyle]}
+          />
+        </Reanimated.View>
+        <Reanimated.Text numberOfLines={1} style={[styles.navLabel, labelStyle]}>
           {tab.label}
-        </Text>
-      </Animated.View>
+        </Reanimated.Text>
+      </Reanimated.View>
     </Pressable>
   );
 }
@@ -631,6 +602,12 @@ export default function HomeScreen() {
         )}
       </ScrollView>
 
+      {/* Fades content out as it scrolls under the floating nav. */}
+      <LinearGradient
+        colors={['#0A0A0A00', '#0A0A0AE6']}
+        pointerEvents="none"
+        style={styles.bottomFade}
+      />
       <BottomNav activeTab={activeTab} onSelect={setActiveTab} />
     </View>
   );
@@ -690,7 +667,7 @@ const styles = StyleSheet.create({
 
   scrollContent: {
     paddingHorizontal: 20,
-    paddingBottom: 16,
+    paddingBottom: NAV_CLEARANCE,
     gap: 16,
   },
 
@@ -961,47 +938,78 @@ const styles = StyleSheet.create({
     color: '#9A9A9A',
   },
 
-  bottomNav: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-around',
-    paddingTop: 12,
-    paddingBottom: 24,
-    borderTopWidth: 1,
-    borderTopColor: '#242424',
-    backgroundColor: '#161616',
+  bottomFade: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: NAV_CLEARANCE,
   },
 
-  navItem: {
+  bottomNavWrap: {
+    position: 'absolute',
+    left: 20,
+    right: 20,
+    bottom: NAV_BAR_BOTTOM,
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 14,
+  },
+
+  bottomNav: {
+    width: '100%',
+    maxWidth: 440,
+    height: NAV_BAR_HEIGHT,
+    padding: NAV_BAR_PADDING,
+    borderRadius: NAV_BAR_HEIGHT / 2,
+    backgroundColor: '#161616F2',
+    borderWidth: 1,
+    borderColor: '#2A2A2A',
+    boxShadow: '0px 12px 32px rgba(0, 0, 0, 0.6)',
+  },
+
+  bottomNavRow: {
+    flex: 1,
+    flexDirection: 'row',
   },
 
   navIndicator: {
     position: 'absolute',
     top: 0,
+    bottom: 0,
     left: 0,
-    borderRadius: 14,
-    backgroundColor: '#d0ff0060',
+    borderRadius: (NAV_BAR_HEIGHT - NAV_BAR_PADDING * 2) / 2,
+    backgroundColor: '#CFFF3D1F',
+    borderWidth: 1,
+    borderColor: '#CFFF3D47',
+  },
+
+  navTab: {
+    flex: 1,
+  },
+
+  navTabContent: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  navIconWrap: {
+    width: 22,
+    height: 22,
   },
 
   navIcon: {
+    position: 'absolute',
     width: 22,
     height: 22,
     resizeMode: 'contain',
   },
 
   navLabel: {
+    position: 'absolute',
+    bottom: 6,
     fontSize: 10,
-    color: '#8A8A8A',
-  },
-
-  navLabelActive: {
-    color: '#D2FF00',
     fontWeight: '700',
+    letterSpacing: 0.3,
+    color: '#CFFF3D',
   },
 });
