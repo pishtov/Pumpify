@@ -181,7 +181,7 @@ function BodyPartLegend() {
 
 // Floating nav bar geometry. The bar hovers NAV_BAR_BOTTOM above the screen
 // edge; the scroll content reserves NAV_CLEARANCE so nothing hides under it.
-const NAV_BAR_HEIGHT = 64;
+const NAV_BAR_HEIGHT = 74;
 const NAV_BAR_PADDING = 6;
 const NAV_BAR_BOTTOM = 24;
 const NAV_CLEARANCE = NAV_BAR_BOTTOM + NAV_BAR_HEIGHT + 24;
