@@ -196,7 +196,7 @@ const INDICATOR_FADE = { duration: 180, easing: Easing.out(Easing.quad) };
 
 // The icon lifts and the label rises in under it as a tab turns active.
 const TAB_CONTENT = { duration: 240, easing: Easing.out(Easing.cubic) };
-const ICON_LIFT = 7;
+const ICON_LIFT = 9;
 const PRESS_RELEASE = { stiffness: 420, damping: 16, mass: 1 };
 
 // One shared pill behind the tabs, so switching moves the same shape instead
@@ -1007,7 +1007,7 @@ const styles = StyleSheet.create({
   navLabel: {
     position: 'absolute',
     bottom: 6,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '700',
     letterSpacing: 0.3,
     color: '#CFFF3D',
