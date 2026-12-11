@@ -54,6 +54,162 @@ function buildMonthGrid(year, month) {
   return weeks;
 }
 
+// Set of body-part labels -> their key colors, always in legend order so a
+// color keeps the same position from day to day.
+function bodyPartColorsFor(parts) {
+  return BODY_PART_COLORS.filter(({ label }) => parts.has(label)).map(({ color }) => color);
+}
+
+// Heatmap geometry: one column per week, one row per weekday (Mon on top).
+const HEAT_CELL = 14;
+const HEAT_GAP = 3;
+const HEAT_STEP = HEAT_CELL + HEAT_GAP;
+const MONTH_ABBR = MONTH_NAMES.map((name) => name.slice(0, 3));
+const HEAT_WEEKDAY_LABELS = ['Mon', '', 'Wed', '', 'Fri', '', ''];
+
+// Week columns covering the whole year. The first column starts on the
+// Monday on or before Jan 1; days outside the year are null so the grid
+// stays rectangular. Also returns where each month's first day falls, for
+// the month labels.
+function buildYearColumns(year) {
+  const jan1 = new Date(year, 0, 1);
+  const cursor = new Date(year, 0, 1 - ((jan1.getDay() + 6) % 7));
+  const columns = [];
+  const monthLabels = [];
+
+  while (cursor.getFullYear() <= year) {
+    const week = [];
+    for (let i = 0; i < 7; i++) {
+      if (cursor.getFullYear() === year) {
+        const month = cursor.getMonth();
+        const day = cursor.getDate();
+        if (day === 1) monthLabels.push({ month, column: columns.length });
+        week.push({ dateStr: toDateStr(year, month, day), month, day });
+      } else {
+        week.push(null);
+      }
+      cursor.setDate(cursor.getDate() + 1);
+    }
+    columns.push(week);
+  }
+  return { columns, monthLabels };
+}
+
+// GitHub-style year heatmap. Each day is a dot split into equal vertical
+// stripes, one per muscle group trained that day, in the key's colors.
+function RhythmHeatmap({ onSelectDay }) {
+  const today = new Date();
+  const todayStr = toDateStr(today.getFullYear(), today.getMonth(), today.getDate());
+  const [viewYear, setViewYear] = useState(today.getFullYear());
+  // 'YYYY-MM-DD' -> body-part colors trained that day.
+  const [doneDays, setDoneDays] = useState(new Map());
+  const [viewportWidth, setViewportWidth] = useState(0);
+  const scrollRef = useRef(null);
+
+  const { columns, monthLabels } = useMemo(() => buildYearColumns(viewYear), [viewYear]);
+  const gridWidth = columns.length * HEAT_STEP - HEAT_GAP;
+
+  useEffect(() => {
+    let cancelled = false;
+    getWorkoutBodyPartsInRange(`${viewYear}-01-01`, `${viewYear}-12-31`).then((byDate) => {
+      if (cancelled) return;
+      const days = new Map();
+      for (const [date, parts] of Object.entries(byDate)) days.set(date, bodyPartColorsFor(parts));
+      setDoneDays(days);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [viewYear]);
+
+  // Open on the current week in the current year, on January otherwise.
+  useEffect(() => {
+    if (!viewportWidth) return;
+    const todayColumn = columns.findIndex((week) => week.some((cell) => cell?.dateStr === todayStr));
+    const x =
+      todayColumn < 0 ? 0 : Math.max(0, (todayColumn + 3) * HEAT_STEP - viewportWidth);
+    scrollRef.current?.scrollTo({ x, animated: false });
+  }, [columns, viewportWidth]);
+
+  return (
+    <View style={styles.card}>
+      <View style={styles.calendarHeaderRow}>
+        <View style={styles.monthNavRow}>
+          <AnimatedIconButton accessibilityLabel="Previous year" hitSlop={8} onPress={() => setViewYear((y) => y - 1)}>
+            <Text style={styles.monthNavArrow}>‹</Text>
+          </AnimatedIconButton>
+          <Text style={styles.monthTitle}>{viewYear}</Text>
+          <AnimatedIconButton accessibilityLabel="Next year" hitSlop={8} onPress={() => setViewYear((y) => y + 1)}>
+            <Text style={styles.monthNavArrow}>›</Text>
+          </AnimatedIconButton>
+        </View>
+        <Text style={styles.workoutCount}>{doneDays.size} WORKOUTS</Text>
+      </View>
+
+      <View style={styles.heatBody}>
+        <View style={styles.heatWeekdayColumn}>
+          {HEAT_WEEKDAY_LABELS.map((label, i) => (
+            <Text key={i} style={styles.heatWeekdayText}>{label}</Text>
+          ))}
+        </View>
+
+        <ScrollView
+          horizontal
+          onLayout={(event) => setViewportWidth(event.nativeEvent.layout.width)}
+          ref={scrollRef}
+          showsHorizontalScrollIndicator={false}
+        >
+          <View>
+            <View style={[styles.heatMonthRow, { width: gridWidth }]}>
+              {monthLabels.map(({ month, column }) => (
+                <Text key={month} style={[styles.heatMonthText, { left: column * HEAT_STEP }]}>
+                  {MONTH_ABBR[month]}
+                </Text>
+              ))}
+            </View>
+
+            <View style={styles.heatGrid}>
+              {columns.map((week, ci) => (
+                <View key={ci} style={styles.heatColumn}>
+                  {week.map((cell, ri) => {
+                    if (!cell) return <View key={ri} style={styles.heatCellEmpty} />;
+                    const isFuture = cell.dateStr > todayStr;
+                    const colors = doneDays.get(cell.dateStr);
+                    return (
+                      <Pressable
+                        accessibilityLabel={`${MONTH_NAMES[cell.month]} ${cell.day}`}
+                        disabled={isFuture}
+                        hitSlop={1}
+                        key={ri}
+                        onPress={() => onSelectDay(cell.dateStr)}
+                        style={[
+                          styles.heatCell,
+                          isFuture && styles.heatCellFuture,
+                          cell.dateStr === todayStr && styles.heatCellToday,
+                        ]}
+                      >
+                        {colors &&
+                          (colors.length > 0 ? (
+                            colors.map((color) => (
+                              <View key={color} style={[styles.heatStripe, { backgroundColor: color }]} />
+                            ))
+                          ) : (
+                            // Workout logged, but no exercise maps to a body part.
+                            <View style={[styles.heatStripe, styles.heatStripeUnknown]} />
+                          ))}
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ))}
+            </View>
+          </View>
+        </ScrollView>
+      </View>
+    </View>
+  );
+}
+
 function Calendar({ onSelectDay }) {
   const today = new Date();
   const [viewYear, setViewYear] = useState(today.getFullYear());
@@ -77,10 +233,7 @@ function Calendar({ onSelectDay }) {
     const byDate = await getWorkoutBodyPartsInRange(start, end);
     const days = new Map();
     for (const [date, parts] of Object.entries(byDate)) {
-      const colors = BODY_PART_COLORS.filter(({ label }) => parts.has(label)).map(
-        ({ color }) => color
-      );
-      days.set(Number(date.slice(-2)), colors);
+      days.set(Number(date.slice(-2)), bodyPartColorsFor(parts));
     }
     setDoneDays(days);
   }, [viewYear, viewMonth]);
@@ -667,8 +820,14 @@ export default function HomeScreen() {
                 <BodyPartLegend />
               </>
             )}
-            {/* TEMPORARY PLACEHOLDERS — Rhythm and Summary views don't exist yet. */}
-            {homeView !== 'Calendar' && <PlaceholderScreen label={homeView} />}
+            {homeView === 'Rhythm' && (
+              <>
+                <RhythmHeatmap onSelectDay={setViewingDate} />
+                <BodyPartLegend />
+              </>
+            )}
+            {/* TEMPORARY PLACEHOLDER — the Summary view doesn't exist yet. */}
+            {homeView === 'Summary' && <PlaceholderScreen label={homeView} />}
           </>
         )}
         {activeTab === 'Profile' && <ProfileScreen />}
@@ -1027,6 +1186,79 @@ const styles = StyleSheet.create({
   dayPipSelected: {
     borderWidth: 2,
     borderColor: '#F5F5F5',
+  },
+
+  heatBody: {
+    flexDirection: 'row',
+  },
+
+  heatWeekdayColumn: {
+    // Starts below the month label row so labels line up with grid rows.
+    paddingTop: 18,
+    gap: HEAT_GAP,
+    marginRight: 6,
+  },
+
+  heatWeekdayText: {
+    height: HEAT_CELL,
+    lineHeight: HEAT_CELL,
+    fontSize: 10,
+    color: '#8A8A8A',
+  },
+
+  heatMonthRow: {
+    height: 14,
+    marginBottom: 4,
+  },
+
+  heatMonthText: {
+    position: 'absolute',
+    top: 0,
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#8A8A8A',
+  },
+
+  heatGrid: {
+    flexDirection: 'row',
+    gap: HEAT_GAP,
+  },
+
+  heatColumn: {
+    gap: HEAT_GAP,
+  },
+
+  heatCell: {
+    width: HEAT_CELL,
+    height: HEAT_CELL,
+    borderRadius: HEAT_CELL / 2,
+    overflow: 'hidden',
+    flexDirection: 'row',
+    backgroundColor: '#2A2A2A',
+  },
+
+  heatCellEmpty: {
+    width: HEAT_CELL,
+    height: HEAT_CELL,
+  },
+
+  heatCellFuture: {
+    backgroundColor: 'transparent',
+    borderWidth: 1,
+    borderColor: '#242424',
+  },
+
+  heatCellToday: {
+    borderWidth: 1.5,
+    borderColor: '#CFFF3D',
+  },
+
+  heatStripe: {
+    flex: 1,
+  },
+
+  heatStripeUnknown: {
+    backgroundColor: '#CFFF3D',
   },
 
   dayDotRow: {
