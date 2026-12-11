@@ -178,6 +178,57 @@ function Calendar({ onSelectDay }) {
   );
 }
 
+const HOME_VIEWS = ['Calendar', 'Rhythm', 'Summary'];
+const SEGMENT_PADDING = 4;
+const SEGMENT_SLIDE = { duration: 220, easing: Easing.out(Easing.cubic) };
+
+// Segmented switcher above the calendar card. One pill slides between the
+// segments rather than each segment toggling its own background.
+function HomeViewTabs({ activeView, onSelect }) {
+  const [rowWidth, setRowWidth] = useState(0);
+  const segmentWidth = rowWidth / HOME_VIEWS.length;
+  const activeIndex = HOME_VIEWS.indexOf(activeView);
+  const offset = useSharedValue(0);
+
+  useEffect(() => {
+    offset.value = withTiming(activeIndex * segmentWidth, SEGMENT_SLIDE);
+  }, [activeIndex, segmentWidth]);
+
+  const pillStyle = useAnimatedStyle(() => ({
+    width: segmentWidth,
+    transform: [{ translateX: offset.value }],
+  }));
+
+  return (
+    <View
+      accessibilityRole="tablist"
+      onLayout={(event) => {
+        const width = event.nativeEvent.layout.width - SEGMENT_PADDING * 2;
+        // Place the pill without animating on first layout.
+        if (!rowWidth) offset.value = activeIndex * (width / HOME_VIEWS.length);
+        setRowWidth(width);
+      }}
+      style={styles.segmentRow}
+    >
+      {rowWidth > 0 && <Reanimated.View pointerEvents="none" style={[styles.segmentPill, pillStyle]} />}
+      {HOME_VIEWS.map((view) => {
+        const isActive = view === activeView;
+        return (
+          <Pressable
+            accessibilityRole="tab"
+            accessibilityState={{ selected: isActive }}
+            key={view}
+            onPress={() => onSelect(view)}
+            style={styles.segment}
+          >
+            <Text style={[styles.segmentText, isActive && styles.segmentTextActive]}>{view}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 function BodyPartLegend() {
   return (
     <View style={styles.card}>
@@ -567,6 +618,7 @@ function ProfileScreen() {
 export default function HomeScreen() {
   const [activeTab, setActiveTab] = useState('Home');
   const [viewingDate, setViewingDate] = useState(null);
+  const [homeView, setHomeView] = useState('Calendar');
 
   if (viewingDate) {
     return (
@@ -608,8 +660,15 @@ export default function HomeScreen() {
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         {activeTab === 'Home' && (
           <>
-            <Calendar onSelectDay={setViewingDate} />
-            <BodyPartLegend />
+            <HomeViewTabs activeView={homeView} onSelect={setHomeView} />
+            {homeView === 'Calendar' && (
+              <>
+                <Calendar onSelectDay={setViewingDate} />
+                <BodyPartLegend />
+              </>
+            )}
+            {/* TEMPORARY PLACEHOLDERS — Rhythm and Summary views don't exist yet. */}
+            {homeView !== 'Calendar' && <PlaceholderScreen label={homeView} />}
           </>
         )}
         {activeTab === 'Profile' && <ProfileScreen />}
@@ -685,6 +744,40 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingBottom: NAV_CLEARANCE,
     gap: 16,
+  },
+
+  segmentRow: {
+    flexDirection: 'row',
+    padding: SEGMENT_PADDING,
+    borderRadius: 16,
+    backgroundColor: '#161616',
+  },
+
+  segmentPill: {
+    position: 'absolute',
+    top: SEGMENT_PADDING,
+    bottom: SEGMENT_PADDING,
+    left: SEGMENT_PADDING,
+    borderRadius: 12,
+    backgroundColor: '#CFFF3D1F',
+    borderWidth: 1,
+    borderColor: '#CFFF3D47',
+  },
+
+  segment: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 10,
+  },
+
+  segmentText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#8A8A8A',
+  },
+
+  segmentTextActive: {
+    color: '#CFFF3D',
   },
 
   legendTitle: {
