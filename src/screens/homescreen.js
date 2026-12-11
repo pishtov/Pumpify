@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
@@ -95,6 +95,43 @@ function buildYearColumns(year) {
   return { columns, monthLabels };
 }
 
+// The dots alone, as plain Views. Memoized so it only re-renders when the
+// year or the logged data changes, not on scroll-position or layout updates.
+const HeatGrid = memo(function HeatGrid({ columns, doneDays, todayStr }) {
+  return (
+    <View style={styles.heatGrid}>
+      {columns.map((week, ci) => (
+        <View key={ci} style={styles.heatColumn}>
+          {week.map((cell, ri) => {
+            if (!cell) return <View key={ri} style={styles.heatCellEmpty} />;
+            const colors = doneDays.get(cell.dateStr);
+            return (
+              <View
+                key={ri}
+                style={[
+                  styles.heatCell,
+                  cell.dateStr > todayStr && styles.heatCellFuture,
+                  cell.dateStr === todayStr && styles.heatCellToday,
+                ]}
+              >
+                {colors &&
+                  (colors.length > 0 ? (
+                    colors.map((color) => (
+                      <View key={color} style={[styles.heatStripe, { backgroundColor: color }]} />
+                    ))
+                  ) : (
+                    // Workout logged, but no exercise maps to a body part.
+                    <View style={[styles.heatStripe, styles.heatStripeUnknown]} />
+                  ))}
+              </View>
+            );
+          })}
+        </View>
+      ))}
+    </View>
+  );
+});
+
 // GitHub-style year heatmap. Each day is a dot split into equal vertical
 // stripes, one per muscle group trained that day, in the key's colors.
 function RhythmHeatmap({ onSelectDay }) {
@@ -130,6 +167,12 @@ function RhythmHeatmap({ onSelectDay }) {
       todayColumn < 0 ? 0 : Math.max(0, (todayColumn + 3) * HEAT_STEP - viewportWidth);
     scrollRef.current?.scrollTo({ x, animated: false });
   }, [columns, viewportWidth]);
+
+  function handleGridPress(event) {
+    const { locationX, locationY } = event.nativeEvent;
+    const cell = columns[Math.floor(locationX / HEAT_STEP)]?.[Math.floor(locationY / HEAT_STEP)];
+    if (cell && cell.dateStr <= todayStr) onSelectDay(cell.dateStr);
+  }
 
   return (
     <View style={styles.card}>
@@ -168,41 +211,14 @@ function RhythmHeatmap({ onSelectDay }) {
               ))}
             </View>
 
-            <View style={styles.heatGrid}>
-              {columns.map((week, ci) => (
-                <View key={ci} style={styles.heatColumn}>
-                  {week.map((cell, ri) => {
-                    if (!cell) return <View key={ri} style={styles.heatCellEmpty} />;
-                    const isFuture = cell.dateStr > todayStr;
-                    const colors = doneDays.get(cell.dateStr);
-                    return (
-                      <Pressable
-                        accessibilityLabel={`${MONTH_NAMES[cell.month]} ${cell.day}`}
-                        disabled={isFuture}
-                        hitSlop={1}
-                        key={ri}
-                        onPress={() => onSelectDay(cell.dateStr)}
-                        style={[
-                          styles.heatCell,
-                          isFuture && styles.heatCellFuture,
-                          cell.dateStr === todayStr && styles.heatCellToday,
-                        ]}
-                      >
-                        {colors &&
-                          (colors.length > 0 ? (
-                            colors.map((color) => (
-                              <View key={color} style={[styles.heatStripe, { backgroundColor: color }]} />
-                            ))
-                          ) : (
-                            // Workout logged, but no exercise maps to a body part.
-                            <View style={[styles.heatStripe, styles.heatStripeUnknown]} />
-                          ))}
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              ))}
-            </View>
+            {/* One touch handler for the whole grid: hundreds of per-cell
+                Pressables made the tab slow to open. The grid itself ignores
+                touches, so locationX/Y are always relative to this Pressable. */}
+            <Pressable onPress={handleGridPress}>
+              <View pointerEvents="none">
+                <HeatGrid columns={columns} doneDays={doneDays} todayStr={todayStr} />
+              </View>
+            </Pressable>
           </View>
         </ScrollView>
       </View>
@@ -772,6 +788,12 @@ export default function HomeScreen() {
   const [activeTab, setActiveTab] = useState('Home');
   const [viewingDate, setViewingDate] = useState(null);
   const [homeView, setHomeView] = useState('Calendar');
+  const [visitedViews, setVisitedViews] = useState(() => new Set(['Calendar']));
+
+  function selectHomeView(view) {
+    setHomeView(view);
+    setVisitedViews((prev) => (prev.has(view) ? prev : new Set(prev).add(view)));
+  }
 
   if (viewingDate) {
     return (
@@ -813,21 +835,22 @@ export default function HomeScreen() {
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         {activeTab === 'Home' && (
           <>
-            <HomeViewTabs activeView={homeView} onSelect={setHomeView} />
-            {homeView === 'Calendar' && (
-              <>
+            <HomeViewTabs activeView={homeView} onSelect={selectHomeView} />
+            {/* A view mounts on its first visit and then stays mounted, only
+                hidden, so switching back to it doesn't rebuild it. */}
+            {visitedViews.has('Calendar') && (
+              <View style={homeView !== 'Calendar' && styles.hidden}>
                 <Calendar onSelectDay={setViewingDate} />
-                <BodyPartLegend />
-              </>
+              </View>
             )}
-            {homeView === 'Rhythm' && (
-              <>
+            {visitedViews.has('Rhythm') && (
+              <View style={homeView !== 'Rhythm' && styles.hidden}>
                 <RhythmHeatmap onSelectDay={setViewingDate} />
-                <BodyPartLegend />
-              </>
+              </View>
             )}
             {/* TEMPORARY PLACEHOLDER — the Summary view doesn't exist yet. */}
             {homeView === 'Summary' && <PlaceholderScreen label={homeView} />}
+            {homeView !== 'Summary' && <BodyPartLegend />}
           </>
         )}
         {activeTab === 'Profile' && <ProfileScreen />}
@@ -903,6 +926,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingBottom: NAV_CLEARANCE,
     gap: 16,
+  },
+
+  hidden: {
+    display: 'none',
   },
 
   segmentRow: {
