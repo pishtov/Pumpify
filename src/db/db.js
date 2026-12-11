@@ -79,16 +79,38 @@ export async function initDatabase() {
   }
 }
 
-// Returns an array of 'YYYY-MM-DD' strings for every date with at least one
+// Built-in exercise name -> its catalog category ('Arms', 'Back', ...).
+const BUILT_IN_BODY_PARTS = new Map(
+  EXERCISE_CATEGORIES.flatMap((category) =>
+    category.exercises.map((name) => [name, category.name])
+  )
+);
+
+// Returns { 'YYYY-MM-DD': Set<bodyPart> } for every date with at least one
 // logged exercise between startDate and endDate (inclusive) — what the
-// calendar calls once per visible month to know which days to light up.
-export async function getWorkoutDaysInRange(startDate, endDate) {
+// calendar calls once per visible month to light up days and draw a dot per
+// muscle group trained. Built-ins take their catalog category; custom
+// exercises their chosen body part, or 'Cardio'. A day whose exercises match
+// nothing (e.g. a since-deleted custom exercise) still gets an empty Set, so
+// it still counts as a workout day.
+export async function getWorkoutBodyPartsInRange(startDate, endDate) {
   const db = await getDb();
   const rows = await db.getAllAsync(
-    `SELECT DISTINCT date FROM session_exercises WHERE date >= ? AND date <= ? ORDER BY date`,
+    `SELECT DISTINCT s.date, s.name, c.type AS custom_type, c.body_part AS custom_body_part
+     FROM session_exercises s
+     LEFT JOIN custom_exercises c ON c.name = s.name
+     WHERE s.date >= ? AND s.date <= ?`,
     [startDate, endDate]
   );
-  return rows.map((row) => row.date);
+  const byDate = {};
+  for (const row of rows) {
+    const parts = (byDate[row.date] ??= new Set());
+    const bodyPart =
+      BUILT_IN_BODY_PARTS.get(row.name) ??
+      (row.custom_type === 'cardio' ? 'Cardio' : row.custom_body_part);
+    if (bodyPart) parts.add(bodyPart);
+  }
+  return byDate;
 }
 
 // date is a 'YYYY-MM-DD' string. Returns the exercises logged for that date,

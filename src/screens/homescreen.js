@@ -14,7 +14,7 @@ import Reanimated, {
 import {
   getAllSessionExercises,
   getProfile,
-  getWorkoutDaysInRange,
+  getWorkoutBodyPartsInRange,
   restoreSessionExercises,
   saveProfile,
 } from '../db/db';
@@ -59,7 +59,8 @@ function Calendar({ onSelectDay }) {
   const [viewYear, setViewYear] = useState(today.getFullYear());
   const [viewMonth, setViewMonth] = useState(today.getMonth());
   const [selectedDay, setSelectedDay] = useState(today.getDate());
-  const [doneDays, setDoneDays] = useState(new Set());
+  // day of month -> body-part colors trained that day, in legend order.
+  const [doneDays, setDoneDays] = useState(new Map());
 
   const isCurrentMonth = viewYear === today.getFullYear() && viewMonth === today.getMonth();
   const weeks = useMemo(() => buildMonthGrid(viewYear, viewMonth), [viewYear, viewMonth]);
@@ -73,8 +74,15 @@ function Calendar({ onSelectDay }) {
     const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
     const start = toDateStr(viewYear, viewMonth, 1);
     const end = toDateStr(viewYear, viewMonth, daysInMonth);
-    const dates = await getWorkoutDaysInRange(start, end);
-    setDoneDays(new Set(dates.map((d) => Number(d.slice(-2)))));
+    const byDate = await getWorkoutBodyPartsInRange(start, end);
+    const days = new Map();
+    for (const [date, parts] of Object.entries(byDate)) {
+      const colors = BODY_PART_COLORS.filter(({ label }) => parts.has(label)).map(
+        ({ color }) => color
+      );
+      days.set(Number(date.slice(-2)), colors);
+    }
+    setDoneDays(days);
   }, [viewYear, viewMonth]);
 
   useEffect(() => {
@@ -128,6 +136,7 @@ function Calendar({ onSelectDay }) {
             const isFuture = isFutureDay(day);
             const isToday = isCurrentMonth && day === today.getDate();
             const done = doneDays.has(day);
+            const dotColors = doneDays.get(day) ?? [];
             const isSelected = selectedDay === day;
 
             return (
@@ -153,6 +162,13 @@ function Calendar({ onSelectDay }) {
                     {day}
                   </Text>
                 </Pressable>
+                {/* One dot per muscle group trained; the row keeps its
+                    height on empty days so every week stays aligned. */}
+                <View style={styles.dayDotRow}>
+                  {dotColors.map((color) => (
+                    <View key={color} style={[styles.dayDot, { backgroundColor: color }]} />
+                  ))}
+                </View>
               </View>
             );
           })}
@@ -918,6 +934,22 @@ const styles = StyleSheet.create({
   dayPipSelected: {
     borderWidth: 2,
     borderColor: '#F5F5F5',
+  },
+
+  dayDotRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 2,
+    width: 40,
+    minHeight: 5,
+    marginTop: 4,
+  },
+
+  dayDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
   },
 
   dayText: {
