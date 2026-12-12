@@ -1,9 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import * as DocumentPicker from 'expo-document-picker';
-import { File, Paths } from 'expo-file-system';
 import { LinearGradient } from 'expo-linear-gradient';
-import * as Sharing from 'expo-sharing';
 import Reanimated, {
   Easing,
   useAnimatedStyle,
@@ -18,6 +15,9 @@ import {
   restoreSessionExercises,
   saveProfile,
 } from '../db/db';
+import { exportNutritionData, restoreNutritionData } from '../db/nutrition';
+import { BACKUP_KINDS, pickBackupFile, shareBackupFile } from '../utils/backup';
+import MacrosScreen from './macrosScreen';
 import { BODY_PART_COLORS } from '../data/bodyParts';
 import {
   EXPERIENCE_OPTIONS,
@@ -693,28 +693,17 @@ function ProfileScreen() {
 
   async function handleExport() {
     try {
-      const rows = await getAllSessionExercises();
-      const payload = JSON.stringify(
+      const savedTo = await shareBackupFile(
+        'workouts',
         {
+          kind: BACKUP_KINDS.workouts,
           exportedAt: new Date().toISOString(),
           profile: await getProfile(),
-          sessionExercises: rows,
+          sessionExercises: await getAllSessionExercises(),
         },
-        null,
-        2
+        'Export workout data'
       );
-      const file = new File(Paths.cache, `pumpify-backup-${Date.now()}.json`);
-      file.create();
-      file.write(payload);
-
-      if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(file.uri, {
-          mimeType: 'application/json',
-          dialogTitle: 'Export Pumpify data',
-        });
-      } else {
-        Alert.alert('Export ready', `Saved to ${file.uri}`);
-      }
+      if (savedTo) Alert.alert('Export ready', `Saved to ${savedTo}`);
     } catch (error) {
       Alert.alert('Export failed', error.message);
     }
@@ -722,15 +711,15 @@ function ProfileScreen() {
 
   async function handleImport() {
     try {
-      const result = await DocumentPicker.getDocumentAsync({ type: 'application/json' });
-      if (result.canceled) return;
+      const data = await pickBackupFile();
+      if (!data) return;
 
-      const file = new File(result.assets[0].uri);
-      const text = await file.text();
-      const data = JSON.parse(text);
-
+      if (data.kind === BACKUP_KINDS.nutrition) {
+        throw new Error('This is a nutrition backup. Use "Import nutrition data" instead.');
+      }
+      // Older workout backups have no kind, so they're recognized by shape.
       if (!Array.isArray(data.sessionExercises)) {
-        throw new Error('This file is not a valid Pumpify backup.');
+        throw new Error('This file is not a valid Pumpify workout backup.');
       }
 
       await restoreSessionExercises(data.sessionExercises);
@@ -754,6 +743,60 @@ function ProfileScreen() {
     }
   }
 
+  async function handleNutritionExport() {
+    try {
+      const { foods, log } = await exportNutritionData();
+      const savedTo = await shareBackupFile(
+        'nutrition',
+        { kind: BACKUP_KINDS.nutrition, version: 1, exportedAt: new Date().toISOString(), foods, log },
+        'Export nutrition data'
+      );
+      if (savedTo) Alert.alert('Export ready', `Saved to ${savedTo}`);
+    } catch (error) {
+      Alert.alert('Export failed', error.message);
+    }
+  }
+
+  async function handleNutritionImport() {
+    try {
+      const data = await pickBackupFile();
+      if (!data) return;
+
+      if (data.kind !== BACKUP_KINDS.nutrition) {
+        throw new Error(
+          Array.isArray(data.sessionExercises)
+            ? 'This is a workout backup. Use "Import workout data" instead.'
+            : 'This file is not a valid Pumpify nutrition backup.'
+        );
+      }
+      if (!Array.isArray(data.foods) || !Array.isArray(data.log)) {
+        throw new Error('This nutrition backup is incomplete.');
+      }
+
+      Alert.alert(
+        'Replace nutrition data?',
+        `This replaces your current food log and saved foods with the backup's ${data.log.length} logged items and ${data.foods.length} saved foods.`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Replace',
+            style: 'destructive',
+            onPress: async () => {
+              try {
+                await restoreNutritionData(data);
+                Alert.alert('Import complete', 'Nutrition data restored.');
+              } catch (error) {
+                Alert.alert('Import failed', error.message);
+              }
+            },
+          },
+        ]
+      );
+    } catch (error) {
+      Alert.alert('Import failed', error.message);
+    }
+  }
+
   return (
     <>
       <ProfileStatsCard onEdit={() => setEditing(true)} profile={profile} />
@@ -764,19 +807,40 @@ function ProfileScreen() {
         visible={editing}
       />
       <View style={styles.card}>
-        <Text style={styles.profileSectionTitle}>Backup & Restore</Text>
+        <Text style={styles.profileSectionTitle}>Workout Backup</Text>
         <Text style={styles.profileSectionSubtitle}>
-          Your data is stored only on this device. Export it to keep a copy, or import a
-          previous backup.
+          Your workouts and profile are stored only on this device. Export them to keep a copy,
+          or import a previous workout backup.
         </Text>
 
         <Pressable onPress={handleExport} style={styles.profileButton}>
-          <Text style={styles.profileButtonText}>Export data</Text>
+          <Text style={styles.profileButtonText}>Export workout data</Text>
         </Pressable>
 
         <Pressable onPress={handleImport} style={[styles.profileButton, styles.profileButtonSecondary]}>
           <Text style={[styles.profileButtonText, styles.profileButtonTextSecondary]}>
-            Import data
+            Import workout data
+          </Text>
+        </Pressable>
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.profileSectionTitle}>Nutrition Backup</Text>
+        <Text style={styles.profileSectionSubtitle}>
+          Your food log and saved foods are stored only on this device, in a backup file of their
+          own, separate from your workouts.
+        </Text>
+
+        <Pressable onPress={handleNutritionExport} style={styles.profileButton}>
+          <Text style={styles.profileButtonText}>Export nutrition data</Text>
+        </Pressable>
+
+        <Pressable
+          onPress={handleNutritionImport}
+          style={[styles.profileButton, styles.profileButtonSecondary]}
+        >
+          <Text style={[styles.profileButtonText, styles.profileButtonTextSecondary]}>
+            Import nutrition data
           </Text>
         </Pressable>
       </View>
@@ -854,7 +918,8 @@ export default function HomeScreen() {
           </>
         )}
         {activeTab === 'Profile' && <ProfileScreen />}
-        {(activeTab === 'Workouts' || activeTab === 'Progress' || activeTab === 'Macros') && (
+        {activeTab === 'Macros' && <MacrosScreen />}
+        {(activeTab === 'Workouts' || activeTab === 'Progress') && (
           <PlaceholderScreen label={activeTab} />
         )}
       </ScrollView>

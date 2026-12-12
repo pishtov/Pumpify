@@ -5,7 +5,7 @@ const DB_NAME = 'pumpify.db';
 
 let dbInstance = null;
 
-async function getDb() {
+export async function getDb() {
   if (!dbInstance) {
     dbInstance = await SQLite.openDatabaseAsync(DB_NAME);
   }
@@ -69,6 +69,39 @@ export async function initDatabase() {
       experience TEXT,
       updated_at TEXT NOT NULL
     );
+
+    -- Nutrition. Kept apart from the workout tables and exported separately
+    -- (see db/nutrition.js). Nutrient columns match NUTRIENTS in
+    -- data/nutrition.js.
+    -- A saved food: its nutrients are for serving_amount of serving_unit
+    -- (e.g. 100 g, 250 ml, 1 serving).
+    CREATE TABLE IF NOT EXISTS nutrition_foods (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      brand TEXT,
+      serving_amount REAL NOT NULL,
+      serving_unit TEXT NOT NULL,
+      kcal REAL, protein REAL, carbs REAL, fat REAL,
+      fiber REAL, sugar REAL, saturated_fat REAL, sodium REAL,
+      created_at TEXT NOT NULL
+    );
+    -- One eaten item. Nutrients are the totals for what was eaten, copied in
+    -- at log time, so editing or deleting a saved food never rewrites history.
+    -- food_id is just a link back for convenience; it may point nowhere.
+    CREATE TABLE IF NOT EXISTS nutrition_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      date TEXT NOT NULL,
+      meal TEXT NOT NULL,
+      entry_order INTEGER NOT NULL,
+      food_id INTEGER,
+      name TEXT NOT NULL,
+      amount REAL,
+      unit TEXT,
+      kcal REAL, protein REAL, carbs REAL, fat REAL,
+      fiber REAL, sugar REAL, saturated_fat REAL, sodium REAL,
+      logged_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_nutrition_log_date ON nutrition_log(date);
   `);
 
   // metric was added after the table above shipped — add it for anyone
