@@ -20,6 +20,7 @@ import { BACKUP_KINDS, pickBackupFile, shareBackupFile } from '../utils/backup';
 import MacrosScreen from './macrosScreen';
 import { BODY_PART_COLORS } from '../data/bodyParts';
 import {
+  DIET_PHASE_OPTIONS,
   EXPERIENCE_OPTIONS,
   GOAL_OPTIONS,
   SEX_OPTIONS,
@@ -640,6 +641,7 @@ function ProfileStatsCard({ profile, onEdit }) {
     optionLabel(SEX_OPTIONS, profile.sex),
     optionLabel(GOAL_OPTIONS, profile.goal),
     optionLabel(EXPERIENCE_OPTIONS, profile.experience),
+    optionLabel(DIET_PHASE_OPTIONS, profile.diet_phase),
   ].filter(Boolean);
 
   return (
@@ -734,6 +736,11 @@ function ProfileScreen() {
           weightKg: data.profile.weight_kg,
           goal: data.profile.goal,
           experience: data.profile.experience,
+          // Backups from before these fields existed don't have them; keep
+          // the current values instead of clearing them.
+          dietPhase: 'diet_phase' in data.profile ? data.profile.diet_phase : profile?.diet_phase,
+          activityLevel:
+            'activity_level' in data.profile ? data.profile.activity_level : profile?.activity_level,
         });
         await loadProfile();
       }

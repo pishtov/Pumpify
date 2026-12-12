@@ -12,7 +12,13 @@ import {
   View,
 } from 'react-native';
 import { saveProfile } from '../db/db';
-import { EXPERIENCE_OPTIONS, GOAL_OPTIONS, SEX_OPTIONS } from '../data/profile';
+import {
+  ACTIVITY_OPTIONS,
+  DIET_PHASE_OPTIONS,
+  EXPERIENCE_OPTIONS,
+  GOAL_OPTIONS,
+  SEX_OPTIONS,
+} from '../data/profile';
 import AnimatedButton from '../components/AnimatedButton';
 import AnimatedIconButton from '../components/AnimatedIconButton';
 
@@ -35,6 +41,8 @@ function formFromProfile(profile) {
     weightKg: profile?.weight_kg != null ? String(profile.weight_kg) : '',
     goal: profile?.goal ?? null,
     experience: profile?.experience ?? null,
+    dietPhase: profile?.diet_phase ?? null,
+    activityLevel: profile?.activity_level ?? null,
   };
 }
 
@@ -123,6 +131,8 @@ export default function EditProfileModal({ onClose, onSaved, profile, visible })
         weightKg: parsed.weightKg,
         goal: form.goal,
         experience: form.experience,
+        dietPhase: form.dietPhase,
+        activityLevel: form.activityLevel,
       });
       onSaved?.();
       onClose();
@@ -207,6 +217,30 @@ export default function EditProfileModal({ onClose, onSaved, profile, visible })
               options={EXPERIENCE_OPTIONS}
               selected={form.experience}
             />
+
+            <Text style={[styles.sectionLabel, styles.sectionLabelSpaced]}>Diet Phase</Text>
+            <OptionChips
+              onSelect={(key) => setField('dietPhase', key)}
+              options={DIET_PHASE_OPTIONS}
+              selected={form.dietPhase}
+            />
+
+            <Text style={[styles.sectionLabel, styles.sectionLabelSpaced]}>Activity Level</Text>
+            <OptionChips
+              onSelect={(key) => setField('activityLevel', key)}
+              options={ACTIVITY_OPTIONS}
+              selected={form.activityLevel}
+            />
+            {form.activityLevel && (
+              <Text style={styles.optionDescription}>
+                {ACTIVITY_OPTIONS.find(({ key }) => key === form.activityLevel)?.description}
+              </Text>
+            )}
+
+            <Text style={styles.hint}>
+              Sex, birth year, height, weight, diet phase and activity level set your daily
+              calorie goal on the Macros tab.
+            </Text>
 
             <Text style={styles.hint}>Every field is optional. Stored only on this device.</Text>
           </ScrollView>
@@ -357,6 +391,12 @@ const styles = StyleSheet.create({
 
   chipTextActive: {
     color: '#CFFF3D',
+  },
+
+  optionDescription: {
+    fontSize: 12,
+    color: '#8A8A8A',
+    marginTop: 8,
   },
 
   hint: {

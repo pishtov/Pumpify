@@ -21,6 +21,24 @@ export const EXPERIENCE_OPTIONS = [
   { key: 'advanced', label: 'Advanced' },
 ];
 
+// What the user is eating for right now; shifts the daily calorie goal
+// (see data/calories.js).
+export const DIET_PHASE_OPTIONS = [
+  { key: 'cut', label: 'Cut' },
+  { key: 'maintain', label: 'Maintain' },
+  { key: 'bulk', label: 'Bulk' },
+];
+
+// Standard activity multipliers applied to resting energy to estimate total
+// daily burn. Descriptions are shown under the chips when one is picked.
+export const ACTIVITY_OPTIONS = [
+  { key: 'sedentary', label: 'Sedentary', multiplier: 1.2, description: 'Desk job, little or no exercise' },
+  { key: 'light', label: 'Light', multiplier: 1.375, description: 'Training 1–3 days a week' },
+  { key: 'moderate', label: 'Moderate', multiplier: 1.55, description: 'Training 3–5 days a week' },
+  { key: 'very_active', label: 'Very Active', multiplier: 1.725, description: 'Hard training 6–7 days a week' },
+  { key: 'extra_active', label: 'Athlete', multiplier: 1.9, description: 'Training twice a day, or a physical job plus training' },
+];
+
 export function optionLabel(options, key) {
   return options.find((option) => option.key === key)?.label ?? null;
 }

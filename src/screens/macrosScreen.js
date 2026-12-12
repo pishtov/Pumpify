@@ -3,13 +3,14 @@ import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import AnimatedButton from '../components/AnimatedButton';
 import AnimatedIconButton from '../components/AnimatedIconButton';
 import { MEALS, NUTRIENTS, formatAmount } from '../data/nutrition';
+import { calorieGoal } from '../data/calories';
+import { DIET_PHASE_OPTIONS, optionLabel } from '../data/profile';
+import { getProfile } from '../db/db';
 import { deleteNutritionEntry, getNutritionLog } from '../db/nutrition';
 import { formatDateHeading, shiftDateStr, todayDateStr } from '../utils/date';
 import AddFoodEntryModal from './addFoodEntryModal';
 
-const CORE_NUTRIENTS = NUTRIENTS.filter(({ core }) => core);
-const MACROS = CORE_NUTRIENTS.filter(({ key }) => key !== 'kcal');
-const DETAIL_NUTRIENTS = NUTRIENTS.filter(({ core }) => !core);
+const MACROS = NUTRIENTS.filter(({ core, key }) => core && key !== 'kcal');
 
 // Sums each nutrient over entries. A nutrient no entry recorded stays null
 // ("unknown") rather than showing a misleading 0.
@@ -22,40 +23,40 @@ function sumNutrients(entries) {
   return totals;
 }
 
-function formatNutrient(value, unit) {
-  return value == null ? '—' : `${formatAmount(value)}${unit === 'kcal' ? '' : ` ${unit}`}`;
-}
-
-function DaySummary({ totals }) {
-  const [showDetails, setShowDetails] = useState(false);
+// Calories eaten on the left, the profile-based daily goal on the right.
+function DaySummary({ kcal, profile }) {
+  const goal = calorieGoal(profile);
+  const phase = optionLabel(DIET_PHASE_OPTIONS, profile?.diet_phase);
 
   return (
-    <View style={styles.card}>
-      <Text style={styles.kcalLabel}>Calories</Text>
-      <Text style={styles.kcalValue}>
-        {totals.kcal == null ? '0' : formatAmount(totals.kcal)}
-        <Text style={styles.kcalUnit}> kcal</Text>
-      </Text>
-
-      <View style={styles.macroRow}>
-        {MACROS.map(({ key, label, unit }) => (
-          <View key={key} style={styles.macroTile}>
-            <Text style={styles.macroLabel}>{label}</Text>
-            <Text style={styles.macroValue}>{formatNutrient(totals[key], unit)}</Text>
-          </View>
-        ))}
+    <View style={[styles.card, styles.summaryRow]}>
+      <View>
+        <Text style={styles.kcalLabel}>Eaten</Text>
+        <Text style={styles.kcalValue}>
+          {Math.round(kcal ?? 0).toLocaleString()}
+          <Text style={styles.kcalUnit}> kcal</Text>
+        </Text>
       </View>
 
-      <Pressable hitSlop={8} onPress={() => setShowDetails((value) => !value)}>
-        <Text style={styles.detailsToggle}>{showDetails ? 'Hide details ▴' : 'More nutrients ▾'}</Text>
-      </Pressable>
-      {showDetails &&
-        DETAIL_NUTRIENTS.map(({ key, label, unit }) => (
-          <View key={key} style={styles.detailRow}>
-            <Text style={styles.detailLabel}>{label}</Text>
-            <Text style={styles.detailValue}>{formatNutrient(totals[key], unit)}</Text>
-          </View>
-        ))}
+      {goal.goal != null ? (
+        <View style={styles.goalColumn}>
+          <Text style={styles.kcalLabel}>Daily goal</Text>
+          <Text style={styles.goalValue}>
+            ~{goal.goal.toLocaleString()}
+            <Text style={styles.kcalUnit}> kcal</Text>
+          </Text>
+          <Text style={styles.goalCaption}>
+            {phase} · maintenance {goal.maintenance.toLocaleString()}
+          </Text>
+        </View>
+      ) : (
+        <View style={[styles.goalColumn, styles.goalMissing]}>
+          <Text style={styles.kcalLabel}>Daily goal</Text>
+          <Text style={styles.goalMissingText}>
+            Add your {goal.missing.join(', ')} in Profile to see it.
+          </Text>
+        </View>
+      )}
     </View>
   );
 }
@@ -112,6 +113,13 @@ export default function MacrosScreen() {
   const [entries, setEntries] = useState([]);
   const [addingMeal, setAddingMeal] = useState(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [profile, setProfile] = useState(null);
+
+  // The tab remounts whenever it's opened, so profile edits made on the
+  // Profile screen are picked up here.
+  useEffect(() => {
+    getProfile().then(setProfile);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -146,7 +154,9 @@ export default function MacrosScreen() {
         <AnimatedIconButton accessibilityLabel="Previous day" hitSlop={10} onPress={() => setDate(shiftDateStr(date, -1))}>
           <Text style={styles.dateArrow}>‹</Text>
         </AnimatedIconButton>
-        <Text style={styles.dateLabel}>{date === today ? 'Today' : formatDateHeading(date)}</Text>
+        <View style={styles.dateBox}>
+          <Text style={styles.dateLabel}>{date === today ? 'Today' : formatDateHeading(date)}</Text>
+        </View>
         <AnimatedIconButton
           accessibilityLabel="Next day"
           disabled={!canGoNext}
@@ -157,7 +167,7 @@ export default function MacrosScreen() {
         </AnimatedIconButton>
       </View>
 
-      <DaySummary totals={sumNutrients(entries)} />
+      <DaySummary kcal={sumNutrients(entries).kcal} profile={profile} />
 
       {MEALS.map((meal) => (
         <MealCard
@@ -192,15 +202,20 @@ const styles = StyleSheet.create({
   dateNav: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: 50,
+  },
+
+  dateBox: {
+    flex: 1,
+    alignItems: 'center',
     backgroundColor: '#161616',
-    borderRadius: 16,
-    paddingVertical: 10,
+    borderRadius: 24,
+    paddingVertical: 12,
     paddingHorizontal: 16,
   },
 
   dateArrow: {
-    fontSize: 22,
+    fontSize: 30,
     color: '#8A8A8A',
     paddingHorizontal: 6,
   },
@@ -220,67 +235,50 @@ const styles = StyleSheet.create({
     color: '#8A8A8A',
   },
 
+  summaryRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: 16,
+  },
+
   kcalValue: {
-    fontSize: 36,
+    fontSize: 32,
     fontWeight: '800',
     color: '#CFFF3D',
-    marginBottom: 14,
   },
 
   kcalUnit: {
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '600',
     color: '#8A8A8A',
   },
 
-  macroRow: {
-    flexDirection: 'row',
-    gap: 8,
+  goalColumn: {
+    alignItems: 'flex-end',
   },
 
-  macroTile: {
-    flex: 1,
-    backgroundColor: '#1F1F1F',
-    borderRadius: 14,
-    padding: 12,
-  },
-
-  macroLabel: {
-    fontSize: 12,
-    color: '#8A8A8A',
-    marginBottom: 4,
-  },
-
-  macroValue: {
-    fontSize: 17,
+  goalValue: {
+    fontSize: 32,
     fontWeight: '800',
     color: '#F5F5F5',
   },
 
-  detailsToggle: {
+  goalCaption: {
+    fontSize: 12,
+    color: '#8A8A8A',
+    marginTop: 2,
+  },
+
+  goalMissing: {
+    flex: 1,
+  },
+
+  goalMissingText: {
     fontSize: 13,
-    fontWeight: '700',
-    color: '#CFFF3D',
-    marginTop: 14,
-  },
-
-  detailRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: '#222222',
-  },
-
-  detailLabel: {
-    fontSize: 14,
     color: '#B0B0B0',
-  },
-
-  detailValue: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#F5F5F5',
+    textAlign: 'right',
+    marginTop: 6,
   },
 
   mealHeader: {

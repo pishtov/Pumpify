@@ -110,6 +110,17 @@ export async function initDatabase() {
   if (!customExerciseColumns.some((column) => column.name === 'metric')) {
     await db.execAsync(`ALTER TABLE custom_exercises ADD COLUMN metric TEXT`);
   }
+
+  // diet_phase and activity_level feed the daily calorie goal and were added
+  // after user_profile shipped.
+  const profileColumns = (await db.getAllAsync(`PRAGMA table_info(user_profile)`)).map(
+    (column) => column.name
+  );
+  for (const column of ['diet_phase', 'activity_level']) {
+    if (!profileColumns.includes(column)) {
+      await db.execAsync(`ALTER TABLE user_profile ADD COLUMN ${column} TEXT`);
+    }
+  }
 }
 
 // Built-in exercise name -> its catalog category ('Arms', 'Back', ...).
@@ -338,19 +349,31 @@ export async function deleteCustomExercise(name) {
 export async function getProfile() {
   const db = await getDb();
   return db.getFirstAsync(
-    `SELECT name, sex, birth_year, height_cm, weight_kg, goal, experience, updated_at
+    `SELECT name, sex, birth_year, height_cm, weight_kg, goal, experience,
+            diet_phase, activity_level, updated_at
      FROM user_profile WHERE id = 1`
   );
 }
 
 // Every field is optional — pass null for anything the user left blank.
 // Overwrites the whole profile, so callers should pass every field.
-export async function saveProfile({ name, sex, birthYear, heightCm, weightKg, goal, experience }) {
+export async function saveProfile({
+  name,
+  sex,
+  birthYear,
+  heightCm,
+  weightKg,
+  goal,
+  experience,
+  dietPhase,
+  activityLevel,
+}) {
   const db = await getDb();
   await db.runAsync(
     `INSERT OR REPLACE INTO user_profile
-       (id, name, sex, birth_year, height_cm, weight_kg, goal, experience, updated_at)
-     VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, name, sex, birth_year, height_cm, weight_kg, goal, experience,
+        diet_phase, activity_level, updated_at)
+     VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       name ?? null,
       sex ?? null,
@@ -359,6 +382,8 @@ export async function saveProfile({ name, sex, birthYear, heightCm, weightKg, go
       weightKg ?? null,
       goal ?? null,
       experience ?? null,
+      dietPhase ?? null,
+      activityLevel ?? null,
       new Date().toISOString(),
     ]
   );
